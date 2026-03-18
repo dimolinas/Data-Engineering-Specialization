@@ -1,0 +1,31 @@
+**/labsettings/
+# Terraform
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+terraform-provider-*
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+
+# Terraform lock file (optional)
+.terraform.lock.hcl
+
+# MacOS
+.DS_Store
+
+# Logs
+*.log
+
+# Ignore large binaries
+*.zip
+*.tar
+*.gz
+
+
+# AWS credentials
+**/credentials
+*.pem
+*.key

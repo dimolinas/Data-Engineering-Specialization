@@ -1,0 +1,934 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Parameters:
+  ProjectPrefix:
+    Type: String
+    Description: Project prefix for naming resources
+    Default: de-c4w4a2
+  AWSRegion:
+    Type: String
+    Description: Default AWS Region
+    Default: us-east-1
+  VPCCIDR:
+    Type: String
+    Description: CIDR of VPC. IPv4 address range in CIDR notation.
+    Default: 10.0.0.0/16
+  PublicSubnetACIDR:
+    Type: String
+    Description: CIDR of a public subnet. IPv4 address range in CIDR notation.
+    Default: 10.0.1.0/24
+  PublicSubnetBCIDR:
+    Type: String
+    Description: CIDR of a public subnet. IPv4 address range in CIDR notation.
+    Default: 10.0.2.0/24
+  PublicBucketName:
+    Type: String
+    Description: Public bucket name for assets.
+    Default: dlai-data-engineering
+  PublicBucketDBTDockerfile:
+    Type: String
+    Description: Public bucket key for sql file.
+    Default: labs/cfn_dependencies_vocapi/c4w4a2/docker/dbt/Dockerfile
+  PublicBucketDBTProjectFolder:
+    Type: String
+    Description: Public bucket key for sql file.
+    Default: labs/cfn_dependencies_vocapi/c4w4a2/docker/dbt/dbt_project
+  PublicBucketAirflowFolder:
+    Type: String
+    Description: Public bucket key for sql file.
+    Default: labs/cfn_dependencies_vocapi/c4w4a2/docker/airflow
+  PublicBucketAirflowDags:
+    Type: String
+    Description: Public bucket key for sql file.
+    Default: labs/cfn_dependencies_vocapi/c4w4a2/dags
+  PublicBucketPostgresDDLObjectKey:
+    Type: String
+    Description: Public bucket key for sql file.
+    Default: labs/cfn_dependencies_vocapi/c4w4a2/songs_ddl.sql
+  PublicBucketLambdaLayerKey:
+    Type: String
+    Description: Public bucket key for dependencies file.
+    Default: labs/cfn_dependencies_vocapi/lambda_layer_dependencies/lambda_layer_dependencies_p38.zip
+  PublicBucketSetupLambdaKey:
+    Type: String
+    Description: Public bucket key for postgres load zip file.
+    Default: labs/cfn_dependencies_vocapi/c4w4a2/lab_setup.py.zip
+  PublicBucketAPIServiceKey:
+    Type: String
+    Description: Public bucket key for postgres load zip file.
+    Default: labs/cfn_dependencies_vocapi/c4w4a2/docker_api_service.service
+  PublicBucketSupersetServiceKey:
+    Type: String
+    Description: Public bucket key for postgres load zip file.
+    Default: labs/cfn_dependencies_vocapi/c4w4a2/superset_service.service
+  SetupLambdaRuntime:
+    Type: String
+    Description: Postgres Lambda function Runtime
+    Default: python3.8
+  Timeout:
+    Type: Number
+    Description: Lambda function Timeout
+    Default: 900
+  LatestAmiId:
+    Description: The latest Amazon Linux 2023 AMI from the Parameter Store
+    Type: 'AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>'
+    Default: '/aws/service/ami-amazon-linux-latest/amzn2-ami-hvm-x86_64-gp2'
+  VSCodeInstanceType:
+    Description: The EC2 instance type
+    Type: String
+    Default: t3.medium
+    AllowedValues:
+      - t3.medium
+      - t3.large
+  InstanceType:
+    Description: The EC2 instance type
+    Type: String
+    Default: t3.xlarge
+    AllowedValues:
+      - t3.xlarge
+  ApiInstanceType:
+   Description: The EC2 instance type
+   Type: String
+   Default: t3.large
+   AllowedValues:
+     - t3.large
+  PostgresMasterUsername:
+    Type: String
+    Description: A user name for RDS database instance.
+    MinLength: 1
+    MaxLength: 16
+    AllowedPattern: '[a-zA-Z][a-zA-Z0-9]*'
+    Default: postgresuser
+    ConstraintDescription: must begin with a letter and contain only alphanumeric characters.
+
+  PostgresMasterUserPassword:
+    Type: String
+    Description: >-
+      A user password for RDS database instance default password Awsadmin123. (8
+      characters minimum, 41 characters maximum.)
+    NoEcho: true
+    MinLength: 8
+    MaxLength: 41
+    AllowedPattern: '[a-zA-Z0-9]*'
+    Default: adminpwrd
+    ConstraintDescription: must contain only alphanumeric characters.
+  PostgresAllocatedStorage:
+    Default: '20'
+    Description: The size of the database (GiB)
+    Type: Number
+    MinValue: '20'
+    MaxValue: '65536'
+    ConstraintDescription: must be between 20 and 65536 GiB.
+  PostgresDBName:
+    Type: String
+    Default: 'postgres'
+  KeyName:
+    Type: String
+    Default: KeyName
+  ProducerDockerRepo:
+    Description: ECR repo with the producer docker image
+    Type: String
+    Default: public.ecr.aws/deeplearning-ai/dlai-de-c4w4a1-api:latest
+  RedshiftDatabaseName:
+    Description: The name of the database to be created
+    Type: String
+    Default: dev
+    AllowedPattern: "([a-z]|[0-9])+"
+  RedshiftMasterUsername:
+    Description: The user name that is associated with the master user account for
+      the cluster that is being created
+    Type: String
+    Default: defaultuser
+    AllowedPattern: "([a-z])([a-z]|[0-9])*"
+  RedshiftMasterUserPassword:
+    Description: The password that is associated with the master user account for
+      the cluster that is being created.
+    Type: String
+    NoEcho: 'true'
+    Default: Defaultuserpwrd1234+
+  RedshiftPortNumber:
+    Description: The port number on which the cluster accepts incoming connections.
+    Type: Number
+    Default: 5439
+  APIPort:
+    Type: Number
+    Description: API port
+    Default: 80
+  AirflowPort:
+    Type: Number
+    Description: Airflow port
+    Default: 8080
+  SupersetPort:
+    Type: Number
+    Description: Airflow port
+    Default: 8088
+  Runtime:
+    Type: String
+    Description: Lambda function Runtime
+    Default: python3.12
+Resources:
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VPCCIDR
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      InstanceTenancy: default
+      Tags:
+        - Key: Name
+          Value: !Sub ${ProjectPrefix}
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Application
+          Value: !Ref AWS::StackId
+        - Key: Name
+          Value: !Sub ${ProjectPrefix}-igw
+  InternetGatewayAttachment:
+    DependsOn:
+      - InternetGateway
+      - VPC
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      InternetGatewayId: !Ref InternetGateway
+      VpcId: !Ref VPC
+  PublicSubnetA:
+    DependsOn: VPC
+    Type: AWS::EC2::Subnet
+    Properties:
+      AvailabilityZone: !Select
+        - '0'
+        - !GetAZs ''
+      CidrBlock: !Ref PublicSubnetACIDR
+      VpcId: !Ref VPC
+      Tags:
+        - Key: Name
+          Value: !Sub ${ProjectPrefix}-public-subnet-a
+  PublicSubnetB:
+    DependsOn: VPC
+    Type: 'AWS::EC2::Subnet'
+    Properties:
+      AvailabilityZone: !Select
+        - '1'
+        - !GetAZs ''
+      CidrBlock: !Ref PublicSubnetBCIDR
+      VpcId: !Ref VPC
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectPrefix}-public-subnet-b'
+  InternetGatewayRoute:
+    DependsOn:
+      - InternetGatewayAttachment
+      - PublicRouteTable
+    Type: AWS::EC2::Route
+    Properties:
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+      RouteTableId: !Ref PublicRouteTable
+  PublicRouteTable:
+    DependsOn: VPC
+    Type: AWS::EC2::RouteTable
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Sub ${ProjectPrefix}-public-routetable
+      VpcId: !Ref VPC
+  PublicSubnetARouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetA
+      RouteTableId: !Ref PublicRouteTable
+  PublicSubnetBRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetB
+      RouteTableId: !Ref PublicRouteTable
+  DefaultVPCSecurityGroup:
+    DependsOn: VPC
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Default Security Group for the VPC.
+      VpcId: !Ref VPC
+      Tags:
+        - Key: Name
+          Value: !Sub ${ProjectPrefix}-sg
+  DefaultVPCSecurityGroupSelfRefIngress:
+    DependsOn: DefaultVPCSecurityGroup
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      SourceSecurityGroupId: !Ref DefaultVPCSecurityGroup
+      IpProtocol: '-1'
+      GroupId: !Ref DefaultVPCSecurityGroup
+  DBIngressRule:
+    DependsOn: DefaultVPCSecurityGroup
+    Type: 'AWS::EC2::SecurityGroupIngress'
+    Properties:
+      FromPort: '3306'
+      ToPort: '3306'
+      GroupId: !Ref DefaultVPCSecurityGroup
+      IpProtocol: tcp
+      CidrIp: 0.0.0.0/0
+
+  PostgreSQLIngressRule:
+    DependsOn: DefaultVPCSecurityGroup
+    Type: 'AWS::EC2::SecurityGroupIngress'
+    Properties:
+      FromPort: '5432'
+      ToPort: '5432'
+      GroupId: !Ref DefaultVPCSecurityGroup
+      IpProtocol: tcp
+      CidrIp: 0.0.0.0/0
+  PostgresSubnetGroup:
+    Type: 'AWS::RDS::DBSubnetGroup'
+    Properties:
+      DBSubnetGroupDescription: Subnet available for the DB Instance
+      SubnetIds:
+        - !Ref PublicSubnetA
+        - !Ref PublicSubnetB
+    DependsOn:
+      - PublicSubnetA
+      - PublicSubnetB
+
+  PostgresDB:
+    DependsOn:
+      - DefaultVPCSecurityGroup
+      - PostgresSubnetGroup
+      - PublicSubnetA
+    Type: 'AWS::RDS::DBInstance'
+    DeletionPolicy: Delete
+    Properties:
+      DBInstanceIdentifier: !Sub '${ProjectPrefix}-rds'
+      DBName: dev
+      DBInstanceClass: db.t3.small
+      AllocatedStorage: !Ref PostgresAllocatedStorage
+      AvailabilityZone: !GetAtt
+        - PublicSubnetA
+        - AvailabilityZone
+      DBSubnetGroupName: !Ref PostgresSubnetGroup
+      Engine: postgres
+      EngineVersion: 17.7
+      MasterUsername: !Ref PostgresMasterUsername
+      MasterUserPassword: !Ref PostgresMasterUserPassword
+      MultiAZ: false
+      PubliclyAccessible: true
+      BackupRetentionPeriod: 0
+      VPCSecurityGroups:
+        - !Ref DefaultVPCSecurityGroup
+      AssociatedRoles:
+        - FeatureName: s3Import
+          RoleArn: !GetAtt LoadIAMRole.Arn
+
+  SetupLambdaLayer:
+    Type: AWS::Lambda::LayerVersion
+    Properties:
+      CompatibleArchitectures:
+        - arm64
+      CompatibleRuntimes:
+        - !Ref SetupLambdaRuntime
+      Content:
+        S3Bucket: !Ref PublicBucketName
+        S3Key: !Ref PublicBucketLambdaLayerKey
+      Description: Lambda layer with dependencies to insert data into postgres DBs
+      LayerName: !Sub ${ProjectPrefix}-lambda-layer-setup
+
+  SetupLambdaFunction:
+    DependsOn:
+      - SetupLambdaLayer
+      - PostgresDB
+      - DataLakeS3Bucket
+      - ScriptsS3Bucket
+      - DBTBucket
+      - DagsBucket
+    Type: 'AWS::Lambda::Function'
+    Properties:
+      Environment:
+        Variables:
+          DBHOST: !GetAtt
+            - PostgresDB
+            - Endpoint.Address
+          DBPORT: !GetAtt
+            - PostgresDB
+            - Endpoint.Port
+          DBNAME: !Ref PostgresDBName
+          DBUSER: !Ref PostgresMasterUsername
+          DBPASSWORD: !Ref PostgresMasterUserPassword
+          BUCKET_NAME: !Ref PublicBucketName
+          OBJECT_KEY: !Ref PublicBucketPostgresDDLObjectKey
+          IAM_ROLE_ARN: !GetAtt LoadIAMRole.Arn
+          ACCOUNT_ID: !Ref AWS::AccountId
+          PROJECT: !Ref ProjectPrefix
+          REGION: !Ref AWS::Region
+      Code:
+        S3Bucket: !Ref PublicBucketName
+        S3Key: !Ref PublicBucketSetupLambdaKey
+      FunctionName: !Sub '${ProjectPrefix}-setup-lambda-function'
+      Handler: lab_setup.lambda_handler
+      Layers:
+        - !Ref SetupLambdaLayer
+      Runtime: !Ref SetupLambdaRuntime
+      Role: !GetAtt FunctionRole.Arn
+      Timeout: !Ref Timeout
+
+  FunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: 2012-10-17
+        Statement:
+          - Effect: Allow
+            Action: sts:AssumeRole
+            Principal:
+              Service:
+                - lambda.amazonaws.com
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+        - arn:aws:iam::aws:policy/AmazonS3FullAccess
+        - arn:aws:iam::aws:policy/AWSGlueConsoleFullAccess
+      Policies:
+        - PolicyName: LambdaExecutionPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: logs:CreateLogGroup
+                Resource: !Sub arn:aws:logs:us-east-1:${AWS::AccountId}:*
+              - Effect: Allow
+                Action:
+                  - glue:List*
+                  - glue:Delete*
+                  - iam:ListAttachedRolePolicies
+                  - iam:DeleteRole
+                  - iam:DeletePolicy
+                  - iam:DeleteRolePolicy
+                  - iam:DetachRolePolicy
+                  - s3:DeleteBucket
+                  - s3:DeleteObject
+                  - s3:List*
+                  - s3:PutBucketPublicAccessBlock
+                Resource: '*'
+
+  CFSetupLambdaExecution:
+    DependsOn:
+      - SetupLambdaFunction
+    Type: 'Custom::CFSetupLambdaExecution'
+    Properties:
+      ServiceToken: !GetAtt SetupLambdaFunction.Arn
+      DeletionPolicy: Delete
+
+  ScriptsS3Bucket:
+    Type: 'AWS::S3::Bucket'
+    Properties:
+      BucketName: !Sub '${ProjectPrefix}-${AWS::AccountId}-${AWS::Region}-scripts'
+      AccessControl: Private
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  DataLakeS3Bucket:
+    Type: 'AWS::S3::Bucket'
+    Properties:
+      BucketName: !Sub '${ProjectPrefix}-${AWS::AccountId}-${AWS::Region}-data-lake'
+      AccessControl: Private
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  LoadIAMRole:
+    Type: 'AWS::IAM::Role'
+    DependsOn:
+      - FunctionRole
+    Properties:
+      RoleName: !Sub ${ProjectPrefix}-load-role
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: "Allow"
+            Principal:
+              Service:
+                - "redshift.amazonaws.com"
+                - "rds.amazonaws.com"
+                - "glue.amazonaws.com"
+            Action:
+              - "sts:AssumeRole"
+          - Effect: Allow
+            Principal:
+              AWS: !GetAtt FunctionRole.Arn
+            Action:
+              - sts:AssumeRole
+      Path: "/"
+      Policies:
+        - PolicyName: Spectrum-Glue-Access-Policy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: "Allow"
+                Action:
+                  - s3:GetBucketLocation
+                  - s3:GetObject
+                  - s3:ListMultipartUploadParts
+                  - s3:ListBucket
+                  - s3:ListBucketMultipartUploads
+                Resource:
+                  - !Sub "arn:aws:s3:::${PublicBucketName}"
+                  - !Sub "arn:aws:s3:::${PublicBucketName}/*"
+                  - !Sub "arn:aws:s3:::${ProjectPrefix}-${AWS::AccountId}-${AWS::Region}-data-lake"
+                  - !Sub "arn:aws:s3:::${ProjectPrefix}-${AWS::AccountId}-${AWS::Region}-data-lake/*"
+              - Effect: Allow
+                Action:
+                  - glue:CreateDatabase
+                  - glue:DeleteDatabase
+                  - glue:GetDatabase
+                  - glue:GetDatabases
+                  - glue:UpdateDatabase
+                  - glue:CreateTable
+                  - glue:DeleteTable
+                  - glue:BatchDeleteTable
+                  - glue:UpdateTable
+                  - glue:GetTable
+                  - glue:GetTables
+                  - glue:BatchCreatePartition
+                  - glue:CreatePartition
+                  - glue:DeletePartition
+                  - glue:BatchDeletePartition
+                  - glue:UpdatePartition
+                  - glue:GetPartition
+                  - glue:GetPartitions
+                  - glue:BatchGetPartition
+                  - logs:*
+                Resource:
+                  - "*"
+
+
+  EC2SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: EC2 Security Group
+      VpcId: !Ref VPC
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectPrefix}-ec2-sg'
+  EC2SecurityGroupIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref EC2SecurityGroup
+      CidrIp: 0.0.0.0/0
+      IpProtocol: tcp
+      FromPort: 22
+      ToPort: 22
+  EC2SecurityGroupIngressAPI:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref EC2SecurityGroup
+      CidrIp: 0.0.0.0/0
+      IpProtocol: tcp
+      FromPort: !Ref APIPort
+      ToPort: !Ref APIPort
+  EC2SecurityGroupIngressAirflow:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref EC2SecurityGroup
+      CidrIp: 0.0.0.0/0
+      IpProtocol: tcp
+      FromPort: !Ref AirflowPort
+      ToPort: !Ref AirflowPort
+  EC2SecurityGroupIngressHTTPS:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref EC2SecurityGroup
+      CidrIp: 0.0.0.0/0
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
+  EC2SecurityGroupIngressRedshift:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref EC2SecurityGroup
+      CidrIp: 0.0.0.0/0
+      IpProtocol: tcp
+      FromPort: 5439
+      ToPort: 5439
+  EC2SecurityGroupIngressSuperset:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref EC2SecurityGroup
+      CidrIp: 0.0.0.0/0
+      IpProtocol: tcp
+      FromPort: !Ref SupersetPort
+      ToPort: !Ref SupersetPort
+  EC2KeyPair:
+    Type: AWS::EC2::KeyPair
+    Properties:
+      KeyName: !Sub '${ProjectPrefix}-ec2-keypair'
+
+  EC2IAMRole:
+    Type: 'AWS::IAM::Role'
+    Properties:
+      RoleName: !Sub '${ProjectPrefix}-ec2-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: 'sts:AssumeRole'
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonEC2ReadOnlyAccess
+        - arn:aws:iam::aws:policy/AmazonAthenaFullAccess
+        - arn:aws:iam::aws:policy/AmazonKinesisFullAccess
+        - arn:aws:iam::aws:policy/AWSGlueConsoleFullAccess
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+        - arn:aws:iam::aws:policy/EC2InstanceProfileForImageBuilderECRContainerBuilds
+      Policies:
+        - PolicyName: S3AccessPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: "Statement1"
+                Effect: "Allow"
+                Action:
+                  - "s3:*"
+                Resource:
+                  - "arn:aws:s3:::de-c4w4*"
+              - Sid: "S3AccessDLAIBucket"
+                Action:
+                  - "s3:List*"
+                  - "s3:Get*"
+                Effect: "Allow"
+                Resource:
+                  - "arn:aws:s3:::dlai-data-engineering"
+                  - "arn:aws:s3:::dlai-data-engineering/*"
+              - Sid: "IAMAccess"
+                Action:
+                  - "iam:Pass*"
+                  - "iam:Get*"
+                  - "iam:List*"
+                Effect: "Allow"
+                Resource:
+                  - "*"
+              - Sid: "AssumeGlueRole"
+                Effect: "Allow"
+                Action: "sts:AssumeRole"
+                Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/*${ProjectPrefix}glue-role"
+
+  EC2InstanceProfile:
+    Type: 'AWS::IAM::InstanceProfile'
+    Properties:
+      Roles:
+        - !Ref EC2IAMRole
+
+  RedshiftCluster:
+    Type: AWS::Redshift::Cluster
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      ClusterIdentifier: !Sub '${ProjectPrefix}-redshift-cluster'
+      ClusterType: single-node
+      NumberOfNodes: 1
+      NodeType: ra3.large
+      DBName:
+        Ref: RedshiftDatabaseName
+      MasterUsername:
+        Ref: RedshiftMasterUsername
+      MasterUserPassword:
+        Ref: RedshiftMasterUserPassword
+      ClusterParameterGroupName:
+        Ref: RedshiftClusterParameterGroup
+      VpcSecurityGroupIds:
+        - Ref: RedshiftSecurityGroup
+      ClusterSubnetGroupName:
+        Ref: RedshiftClusterSubnetGroup
+      PubliclyAccessible: 'true'
+      Port:
+        Ref: RedshiftPortNumber
+      IamRoles:
+        - !GetAtt LoadIAMRole.Arn
+  RedshiftClusterParameterGroup:
+    Type: AWS::Redshift::ClusterParameterGroup
+    Properties:
+      Description: Cluster parameter group
+      ParameterGroupFamily: redshift-1.0
+      Parameters:
+        - ParameterName: enable_user_activity_logging
+          ParameterValue: 'true'
+  RedshiftClusterSubnetGroup:
+    Type: AWS::Redshift::ClusterSubnetGroup
+    Properties:
+      Description: Cluster subnet group
+      SubnetIds:
+        - !Ref PublicSubnetA
+        - !Ref PublicSubnetB
+    DependsOn:
+      - PublicSubnetA
+      - PublicSubnetB
+  RedshiftSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Security group
+      SecurityGroupIngress:
+        - CidrIp: 0.0.0.0/0
+          FromPort:
+            Ref: RedshiftPortNumber
+          ToPort:
+            Ref: RedshiftPortNumber
+          IpProtocol: tcp
+      VpcId:
+        Ref: VPC
+  ApiAirflowInstance:
+    DependsOn:
+      - EC2InstanceProfile
+      - DBTBucket
+      - DagsBucket
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref EC2KeyPair # KeyName      
+      IamInstanceProfile: !Ref EC2InstanceProfile
+      BlockDeviceMappings:
+        - DeviceName: "/dev/xvda"
+          Ebs:
+            VolumeSize: "30"
+      NetworkInterfaces:
+        - DeviceIndex: "0"
+          SubnetId: !Ref PublicSubnetA
+          GroupSet:
+            - !Ref EC2SecurityGroup
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectPrefix}-da-instance'
+      UserData: {
+        "Fn::Base64": { "Fn::Join": [ "",
+          [ "#!/bin/bash\n",
+            "set -ex\n",
+            "sudo aws s3 cp s3://",{ "Ref": "PublicBucketName" },"/",{ "Ref": "PublicBucketAPIServiceKey" }," /etc/systemd/system/docker_api_service.service\n",
+            "export PRODUCER_DOCKER_REPO=", { "Ref": "ProducerDockerRepo" }, "\n",
+            "echo $PRODUCER_DOCKER_REPO\n",
+            "sudo sed -i 's|<PRODUCER_DOCKER_REPO>|'\"$PRODUCER_DOCKER_REPO\"'|g' /etc/systemd/system/docker_api_service.service \n",
+            "sudo yum update -y\n",
+            "sudo yum install docker git -y\n",
+            "sudo usermod -a -G docker ec2-user\n",
+            "mkdir -p /usr/local/lib/docker/cli-plugins\n",
+            "curl -SL https://github.com/docker/compose/releases/download/v2.24.7/docker-compose-linux-x86_64 -o /usr/local/lib/docker/cli-plugins/docker-compose\n",
+            "chmod +x /usr/local/lib/docker/cli-plugins/docker-compose\n",
+            "echo docker compose has been installed\n",
+            "sudo service docker start\n",
+            "sudo chmod 666 /var/run/docker.sock\n",
+            "sudo docker pull $PRODUCER_DOCKER_REPO\n",
+            "echo 'Pulled Inference image from' $PRODUCER_DOCKER_REPO\n",
+            "sudo chmod 644 /etc/systemd/system/docker_api_service.service\n",
+            "sudo systemctl daemon-reload\n",
+            "sudo systemctl enable docker_api_service.service\n",
+            "sudo systemctl start docker_api_service.service\n",
+            "echo Producer ready!\n",
+            "echo ------ Configuring Airflow ----- \n",
+            "export de_project=", { "Ref": "ProjectPrefix" }, "\n",
+            "export AWS_DEFAULT_REGION=", { "Ref": "AWSRegion" }, "\n",
+            "export redshift_host=$(aws redshift describe-clusters --cluster-identifier $de_project-redshift-cluster --query \"Clusters[0].Endpoint.Address\" --output text) \n",
+            "wget https://s3.amazonaws.com/mountpoint-s3-release/latest/x86_64/mount-s3.rpm\n",
+            "sudo yum install -y ./mount-s3.rpm\n",
+            "mkdir -p /docker_dbt/dbt_project\n",
+            "cd /docker_dbt\n",
+            "sudo aws s3 cp s3://", { "Ref": "PublicBucketName" }, "/", { "Ref": "PublicBucketDBTDockerfile" }, " ./Dockerfile \n",            
+            "sudo chmod 777 -R ./dbt_project\n",
+            "sudo mount-s3 --dir-mode 0766 --file-mode 0766 --allow-overwrite --allow-delete --allow-other --prefix dbt_project/ ", { "Ref": "DBTBucket" }, " ./dbt_project\n",
+            "sudo aws s3 sync s3://", { "Ref": "PublicBucketName" }, "/", { "Ref": "PublicBucketDBTProjectFolder" }, " ./dbt_project_local \n",
+            "sudo sed -i \"s/<REDSHIFT_ENDPOINT>/$redshift_host/g\" ./dbt_project_local/.dbt/profiles.yml\n",
+            "sudo aws s3 cp ./dbt_project_local s3://", { "Ref": "DBTBucket" }, "/dbt_project/ --recursive \n",
+            "echo mount-s3 service ready for dbt_project folder\n",
+            "sudo aws s3 cp s3://", { "Ref": "PublicBucketName" }, "/" , { "Ref": "PublicBucketAirflowDags" }, "/ ./airflow_dags/ --recursive \n",
+            "sudo aws s3 cp ./airflow_dags s3://", { "Ref": "DagsBucket" }, "/dags --recursive \n",
+            "mkdir -p /opt/airflow\n",
+            "cd /opt/airflow\n",
+            "sudo aws s3 sync s3://", { "Ref": "PublicBucketName" }, "/", { "Ref": "PublicBucketAirflowFolder" }, " . \n",
+            "mkdir -p ./dags ./logs ./plugins\n",
+            "sudo chmod 777 -R ./logs \n",
+            "sudo chmod 777 -R ./dags \n",
+            "sudo mount-s3 --dir-mode 0766 --file-mode 0766 --allow-overwrite --allow-delete --allow-other --prefix dags/ ", { "Ref": "DagsBucket" }, " ./dags \n",
+            "echo mount-s3 service ready for dags folder\n",
+            "echo Airflow folders created\n",            
+            "echo -e \"AIRFLOW_UID=$(id -u)\\nAIRFLOW_GID=0\" > .env\n",
+            "echo -e \"AIRFLOW__SCHEDULER__MIN_FILE_PROCESS_INTERVAL=5\\nAIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL=30\" >> .env\n",
+            "echo -e \"PYTHONDONTWRITEBYTECODE=''\\nPYTHONPATH=/opt/airflow/dags:${PYTHONPATH}\" >> .env\n",
+            "sudo docker compose up -d airflow-init\n",
+            "sudo docker compose up -d\n",
+            "echo Airflow service is running\n",
+          ]
+        ]
+        }
+      }
+  ApiAirflowInstanceEIP:
+    Type: "AWS::EC2::EIP"
+    Properties:
+      InstanceId: !Ref ApiAirflowInstance
+
+  SupersetInstance:
+    DependsOn:
+      - EC2InstanceProfile
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref EC2KeyPair
+      IamInstanceProfile: !Ref EC2InstanceProfile
+      BlockDeviceMappings:
+        - DeviceName: "/dev/xvda"
+          Ebs:
+            VolumeSize: "30"
+      NetworkInterfaces:
+        - DeviceIndex: "0"
+          SubnetId: !Ref PublicSubnetA
+          GroupSet:
+            - !Ref EC2SecurityGroup
+      Tags:
+        - Key: Name
+          Value: !Sub ${ProjectPrefix}-superset-instance
+        - Key: Project
+          Value: !Ref ProjectPrefix
+      UserData: {
+                  "Fn::Base64": {"Fn::Join": ["",
+                      ["#!/bin/bash\n",
+                      "set -ex\n",
+                      "sudo aws s3 cp s3://",{ "Ref": "PublicBucketName" },"/",{ "Ref":"PublicBucketSupersetServiceKey" }," /etc/systemd/system/superset_service.service\n",
+                      "sudo yum update -y\n",
+                      "sudo amazon-linux-extras install postgresql14 -y\n",
+                      "sudo yum install openssl gcc gcc-c++ postgresql-devel postgresql-server -y\n",
+                      "sudo systemctl enable postgresql\n",
+                      "sudo /usr/bin/postgresql-setup --initdb\n",
+                      "sudo systemctl start postgresql\n",
+                      "sudo -u postgres psql -c \"CREATE DATABASE superset_db;\"\n",
+                      "sudo -u postgres psql -c \"CREATE USER superset;\"\n",
+                      "sudo -u postgres psql -c \"ALTER USER superset PASSWORD 'supersetpwrd';\"\n",
+                      "sudo -u postgres psql -c \"ALTER USER superset WITH SUPERUSER LOGIN;\"\n",
+                      "sudo -u postgres psql -c \"GRANT ALL PRIVILEGES ON DATABASE superset_db TO superset;\"\n",
+                      "sudo sed -i -e 's/ident/md5/g' /var/lib/pgsql/data/pg_hba.conf\n",
+                      "sudo systemctl restart postgresql\n",
+                      "cd /home/ec2-user\n",
+                      "wget --no-verbose https://repo.anaconda.com/archive/Anaconda3-2023.03-1-Linux-x86_64.sh  -O /tmp/anaconda3.sh\n",
+                      "export HOME=/home/ec2-user\n",
+                      "bash /tmp/anaconda3.sh -b -p /home/ec2-user/anaconda3\n",
+                      "rm /tmp/anaconda3.sh\n",
+                      "echo \". /home/ec2-user/anaconda3/etc/profile.d/conda.sh\" >> /home/ec2-user/.bashrc\n",
+                      ". /home/ec2-user/anaconda3/etc/profile.d/conda.sh\n",
+                      "source /home/ec2-user/.bashrc\n",
+                      "conda update -y conda\n",
+                      "conda create -n superset-env python=3.10 --yes\n",
+                      "conda activate superset-env\n",
+                      "echo ------ Configuring Superset ----- \n",
+                      "pip install marshmallow==3.18.0\n",
+                      "pip install apache-superset==4.1.1\n",
+                      "pip install pillow==11.1.0 sqlalchemy-redshift==0.8.14 psycopg2==2.9.10 gevent==24.11.1\n",
+                      "export FLASK_APP=superset\n",
+                      "export SUPERSET_SECRET_KEY=$(openssl rand -base64 42)\n",
+                      "export SUPERSET_CONFIG_PATH=/home/ec2-user/superset_config.py\n",
+                      "echo \"SUPERSET_SECRET_KEY=$SUPERSET_SECRET_KEY\" >> ~/env\n",
+                      "echo \"FLASK_APP=superset\" >> ~/env\n",
+                      "echo \"SUPERSET_CONFIG_PATH=/home/ec2-user/superset_config.py\" >> ~/env\n",
+                      "echo \"SECRET_KEY='$SUPERSET_SECRET_KEY'\" >> /home/ec2-user/superset_config.py\n",
+                      "echo \"SQLALCHEMY_DATABASE_URI='postgresql://superset:supersetpwrd@127.0.0.1/superset_db'\" >> /home/ec2-user/superset_config.py\n",
+                      "superset db upgrade\n",
+                      "superset fab create-admin --username admin --firstname Superset  --lastname Admin --email admin@superset.com --password admin\n",
+                      "superset init\n",
+                      "sudo chmod 644 /etc/systemd/system/superset_service.service\n",
+                      "sudo chmod 644 /home/ec2-user/superset_config.py\n",
+                      "sudo systemctl daemon-reload\n",
+                      "sudo systemctl enable superset_service.service\n",
+                      "sudo systemctl start superset_service.service\n",
+                      "echo Superset service is running\n",
+                      ]
+                    ]
+                  }
+                }
+
+  SupersetInstanceEIP:
+    Type: "AWS::EC2::EIP"
+    Properties:
+      InstanceId: !Ref SupersetInstance
+
+
+  DagsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ${ProjectPrefix}-${AWS::AccountId}-${AWS::Region}-dags
+      AccessControl: Private
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  DBTBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ${ProjectPrefix}-${AWS::AccountId}-${AWS::Region}-dbt
+      AccessControl: Private
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  EndpointS3:
+    Type: 'AWS::EC2::VPCEndpoint'
+    Properties:
+      VpcEndpointType: 'Gateway'
+      RouteTableIds:
+        - !Ref PublicRouteTable
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.s3'
+      VpcId: !Ref VPC
+Outputs:
+  PostgresJDBCConnectionString:
+    Description: JDBC connection string for Postgres database
+    Value: !Join
+      - ''
+      - - 'jdbc:mysql://'
+        - !GetAtt
+          - PostgresDB
+          - Endpoint.Address
+        - ':'
+        - !GetAtt
+          - PostgresDB
+          - Endpoint.Port
+  PostgresEndpoint:
+    Description: RDS endpoint for Postgres DB instance
+    Value: !GetAtt PostgresDB.Endpoint.Address
+  RedshiftClusterEndpoint:
+    Description: Redshift Cluster endpoint
+    Value: !Sub "${RedshiftCluster.Endpoint.Address}"
+  RedshiftClusterName:
+    Description: Name of Redshift cluster
+    Value:
+      Ref: RedshiftCluster
+  DataLakeBucket:
+    Description: This is the S3 bucket for storing the Data lake artifacts
+    Value: !Ref DataLakeS3Bucket
+  ScriptsBucket:
+    Description: This is the S3 bucket for storing Glue scripts
+    Value: !Ref ScriptsS3Bucket
+  DagsBucket:
+    Description: This is the S3 bucket for storing Apache Airflow Dags
+    Value: !Ref DagsBucket
+  DBTBucket:
+    Description: This is the S3 bucket for storing Apache Airflow Dags
+    Value: !Ref DBTBucket
+  AirflowDNS:
+    Description: This is the DNS of the Airflow service
+    Value: !Join
+      - ''
+      - - 'http://'
+        - !GetAtt ApiAirflowInstance.PublicDnsName
+        - ':'
+        - !Ref AirflowPort
+  APIEndpoint:
+    Description: This is the Endpoint of the API service
+    Value: !GetAtt ApiAirflowInstance.PublicDnsName
+  SupersetEndpoint:
+    Description: This is the Endpoint of the Superset service
+    Value: !Join
+      - ''
+      - - 'http://'
+        - !Ref SupersetInstanceEIP
+        - ':'
+        - !Ref SupersetPort
